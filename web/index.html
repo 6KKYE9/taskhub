@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TaskHub · 任务看板</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">TaskHub</div>
+    <div class="topbar-right" id="userBox"></div>
+  </header>
+
+  <main id="app">
+    <!-- 登录/注册 -->
+    <section id="authView" class="auth-view">
+      <div class="auth-card">
+        <h2>登录 TaskHub</h2>
+        <form id="loginForm">
+          <input name="username" placeholder="用户名" required>
+          <input name="password" type="password" placeholder="密码" required>
+          <button type="submit">登录</button>
+        </form>
+        <p class="hint">还没有账号？<a href="#" id="showReg">注册</a></p>
+        <form id="regForm" class="hidden">
+          <input name="username" placeholder="用户名" required>
+          <input name="email" type="email" placeholder="邮箱" required>
+          <input name="display_name" placeholder="显示名（可选）">
+          <input name="password" type="password" placeholder="密码（至少6位）" required>
+          <button type="submit">注册并登录</button>
+        </form>
+        <div id="authMsg" class="msg"></div>
+      </div>
+    </section>
+
+    <!-- 主应用 -->
+    <section id="mainView" class="hidden">
+      <div class="layout">
+        <aside class="sidebar">
+          <div class="dash" id="dash"></div>
+          <h3>我的看板</h3>
+          <ul id="boardList" class="board-list"></ul>
+          <form id="addBoardForm" class="add-board">
+            <input name="name" placeholder="新看板名称">
+            <button type="submit">＋</button>
+          </form>
+        </aside>
+        <section class="content">
+          <div id="boardHeader" class="board-header"></div>
+          <div class="columns">
+            <div class="col" data-status="todo">
+              <h4>待办</h4>
+              <div class="task-list" id="list-todo"></div>
+            </div>
+            <div class="col" data-status="in_progress">
+              <h4>进行中</h4>
+              <div class="task-list" id="list-in_progress"></div>
+            </div>
+            <div class="col" data-status="done">
+              <h4>已完成</h4>
+              <div class="task-list" id="list-done"></div>
+            </div>
+          </div>
+          <form id="addTaskForm" class="add-task">
+            <input name="title" placeholder="新任务标题">
+            <select name="priority">
+              <option value="1">低</option>
+              <option value="2" selected>中</option>
+              <option value="3">高</option>
+            </select>
+            <input name="due_date" type="date" title="截止日期">
+            <button type="submit">添加任务</button>
+          </form>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

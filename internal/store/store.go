@@ -1,0 +1,374 @@
+// Package store 负责所有数据持久化（使用纯 Go 的 SQLite 驱动 modernc.org/sqlite）。
+package store
+
+import (
+	"database/sql"
+	"fmt"
+	"time"
+
+	_ "modernc.org/sqlite" // 纯 Go SQLite 驱动，无需 CGO
+
+	"taskhub/internal/model"
+)
+
+// Store 封装数据库连接与通用操作。
+type Store struct {
+	db *sql.DB
+}
+
+// New 打开数据库并初始化表结构。
+func New(path string) (*Store, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("打开数据库失败: %w", err)
+	}
+	// 开启外键约束（SQLite 默认关闭）。
+	if _, err := db.Exec(`PRAGMA foreign_keys = ON;`); err != nil {
+		return nil, err
+	}
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// Close 关闭数据库连接。
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+// DB 暴露底层 *sql.DB，供事务/测试使用。
+func (s *Store) DB() *sql.DB { return s.db }
+
+// migrate 创建所有表（若不存在）。
+func (s *Store) migrate() error {
+	schema := `
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL,
+    email TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS boards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '#3498db',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'todo',
+    priority INTEGER NOT NULL DEFAULT 2,
+    assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    due_date DATETIME,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS tags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT UNIQUE NOT NULL,
+    color TEXT NOT NULL DEFAULT '#95a5a6'
+);
+CREATE TABLE IF NOT EXISTS task_tags (
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (task_id, tag_id)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at DATETIME NOT NULL
+);
+`
+	_, err := s.db.Exec(schema)
+	return err
+}
+
+// ---------- 用户 ----------
+
+// CreateUser 创建用户。passwordHash 应为已哈希后的密码。
+func (s *Store) CreateUser(u *model.User, passwordHash string) (int64, error) {
+	res, err := s.db.Exec(
+		`INSERT INTO users (username, email, password_hash, display_name, created_at) VALUES (?,?,?,?,?)`,
+		u.Username, u.Email, passwordHash, u.DisplayName, time.Now())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// GetUserByUsername 按用户名查询用户。
+func (s *Store) GetUserByUsername(username string) (*model.User, error) {
+	return s.queryUser(`SELECT id, username, email, password_hash, display_name, created_at FROM users WHERE username = ?`, username)
+}
+
+// GetUserByID 按 ID 查询用户。
+func (s *Store) GetUserByID(id int64) (*model.User, error) {
+	return s.queryUser(`SELECT id, username, email, password_hash, display_name, created_at FROM users WHERE id = ?`, id)
+}
+
+func (s *Store) queryUser(query string, args ...interface{}) (*model.User, error) {
+	u := &model.User{}
+	err := s.db.QueryRow(query, args...).Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.DisplayName, &u.CreatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// ---------- 看板 ----------
+
+// CreateBoard 创建看板。
+func (s *Store) CreateBoard(b *model.Board) (int64, error) {
+	res, err := s.db.Exec(`INSERT INTO boards (owner_id, name, color, created_at) VALUES (?,?,?,?)`,
+		b.OwnerID, b.Name, b.Color, time.Now())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// ListBoardsByOwner 列出某用户拥有的看板。
+func (s *Store) ListBoardsByOwner(ownerID int64) ([]model.Board, error) {
+	rows, err := s.db.Query(`SELECT id, owner_id, name, color, created_at FROM boards WHERE owner_id = ? ORDER BY id`, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Board
+	for rows.Next() {
+		var b model.Board
+		if err := rows.Scan(&b.ID, &b.OwnerID, &b.Name, &b.Color, &b.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// GetBoard 按 ID 查询看板。
+func (s *Store) GetBoard(id int64) (*model.Board, error) {
+	b := &model.Board{}
+	err := s.db.QueryRow(`SELECT id, owner_id, name, color, created_at FROM boards WHERE id = ?`, id).
+		Scan(&b.ID, &b.OwnerID, &b.Name, &b.Color, &b.CreatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// DeleteBoard 删除看板（级联删除其任务）。
+func (s *Store) DeleteBoard(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM boards WHERE id = ?`, id)
+	return err
+}
+
+// ---------- 任务 ----------
+
+// CreateTask 创建任务。
+func (s *Store) CreateTask(t *model.Task) (int64, error) {
+	now := time.Now()
+	res, err := s.db.Exec(
+		`INSERT INTO tasks (board_id, title, description, status, priority, assignee_id, due_date, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+		t.BoardID, t.Title, t.Description, string(t.Status), t.Priority, nullInt64(t.AssigneeID), t.DueDate, now, now)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// GetTask 按 ID 查询任务。
+func (s *Store) GetTask(id int64) (*model.Task, error) {
+	t := &model.Task{}
+	var status string
+	var due *time.Time
+	var assignee sql.NullInt64
+	err := s.db.QueryRow(
+		`SELECT id, board_id, title, description, status, priority, assignee_id, due_date, created_at, updated_at FROM tasks WHERE id = ?`, id).
+		Scan(&t.ID, &t.BoardID, &t.Title, &t.Description, &status, &t.Priority, &assignee, &due, &t.CreatedAt, &t.UpdatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	t.Status = model.TaskStatus(status)
+	if assignee.Valid {
+		t.AssigneeID = assignee.Int64
+	}
+	if due != nil {
+		t.DueDate = due
+	}
+	return t, nil
+}
+
+// ListTasksByBoard 列出看板下的任务，可按状态过滤（空表示不过滤）。
+func (s *Store) ListTasksByBoard(boardID int64, status string) ([]model.Task, error) {
+	query := `SELECT id, board_id, title, description, status, priority, assignee_id, due_date, created_at, updated_at FROM tasks WHERE board_id = ?`
+	args := []interface{}{boardID}
+	if status != "" {
+		query += ` AND status = ?`
+		args = append(args, status)
+	}
+	query += ` ORDER BY priority DESC, id`
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Task
+	for rows.Next() {
+		var t model.Task
+		var st string
+		var due *time.Time
+		var assignee sql.NullInt64
+		if err := rows.Scan(&t.ID, &t.BoardID, &t.Title, &t.Description, &st, &t.Priority, &assignee, &due, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		t.Status = model.TaskStatus(st)
+		if assignee.Valid {
+			t.AssigneeID = assignee.Int64
+		}
+		if due != nil {
+			t.DueDate = due
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// UpdateTask 更新任务字段（部分更新，仅非默认字段）。
+func (s *Store) UpdateTask(t *model.Task) error {
+	_, err := s.db.Exec(
+		`UPDATE tasks SET title=?, description=?, status=?, priority=?, assignee_id=?, due_date=?, updated_at=? WHERE id=?`,
+		t.Title, t.Description, string(t.Status), t.Priority, nullInt64(t.AssigneeID), t.DueDate, time.Now(), t.ID)
+	return err
+}
+
+// DeleteTask 删除任务。
+func (s *Store) DeleteTask(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM tasks WHERE id = ?`, id)
+	return err
+}
+
+// ---------- 标签 ----------
+
+// CreateTag 创建标签（若名称已存在则返回已存在的标签）。
+func (s *Store) CreateTag(tag *model.Tag) (int64, error) {
+	var id int64
+	err := s.db.QueryRow(`SELECT id FROM tags WHERE name = ?`, tag.Name).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	res, err := s.db.Exec(`INSERT INTO tags (name, color) VALUES (?,?)`, tag.Name, tag.Color)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// AddTagToTask 给任务添加标签。
+func (s *Store) AddTagToTask(taskID, tagID int64) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO task_tags (task_id, tag_id) VALUES (?,?)`, taskID, tagID)
+	return err
+}
+
+// ListTagsByTask 列出任务关联的标签。
+func (s *Store) ListTagsByTask(taskID int64) ([]model.Tag, error) {
+	rows, err := s.db.Query(`SELECT t.id, t.name, t.color FROM tags t JOIN task_tags tt ON tt.tag_id = t.id WHERE tt.task_id = ?`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Tag
+	for rows.Next() {
+		var t model.Tag
+		if err := rows.Scan(&t.ID, &t.Name, &t.Color); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ---------- 会话 ----------
+
+// CreateSession 创建登录会话。
+func (s *Store) CreateSession(session *model.Session) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO sessions (token, user_id, expires_at) VALUES (?,?,?)`,
+		session.Token, session.UserID, session.ExpiresAt)
+	return err
+}
+
+// GetSession 按令牌查询会话（过期返回 nil）。
+func (s *Store) GetSession(token string) (*model.Session, error) {
+	se := &model.Session{}
+	err := s.db.QueryRow(`SELECT token, user_id, expires_at FROM sessions WHERE token = ?`, token).
+		Scan(&se.Token, &se.UserID, &se.ExpiresAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if time.Now().After(se.ExpiresAt) {
+		return nil, nil
+	}
+	return se, nil
+}
+
+// DeleteSession 删除会话（登出）。
+func (s *Store) DeleteSession(token string) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE token = ?`, token)
+	return err
+}
+
+// Stats 返回看板概览统计（用于仪表盘）。
+func (s *Store) Stats(ownerID int64) (map[string]int, error) {
+	out := map[string]int{"boards": 0, "tasks": 0, "todo": 0, "in_progress": 0, "done": 0}
+	// 该用户看板下的任务统计
+	query := `SELECT t.status, COUNT(*) FROM tasks t
+              JOIN boards b ON b.id = t.board_id
+              WHERE b.owner_id = ? GROUP BY t.status`
+	rows, err := s.db.Query(query, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var st string
+		var c int
+		if err := rows.Scan(&st, &c); err != nil {
+			return nil, err
+		}
+		out[st] = c
+		out["tasks"] += c
+	}
+	boards, err := s.ListBoardsByOwner(ownerID)
+	if err != nil {
+		return nil, err
+	}
+	out["boards"] = len(boards)
+	return out, nil
+}
+
+// nullInt64 把 0 转换为 SQL NULL（用于可选外键）。
+func nullInt64(v int64) interface{} {
+	if v == 0 {
+		return nil
+	}
+	return v
+}

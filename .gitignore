@@ -1,0 +1,15 @@
+# 编译产物
+*.exe
+*.out
+*.test
+
+# 运行时生成的数据库
+*.db
+*.sqlite
+*.sqlite3
+
+# 操作系统/编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
