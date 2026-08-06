@@ -75,12 +75,28 @@ go build -o taskhub .
 | ---- | ---- |
 | `serve`（默认） | 启动 Web 服务，即 `./taskhub` |
 | `version` | 打印版本号（构建时由 `-ldflags "-X main.Version=..."` 注入） |
+| `stats` | 直接读 SQLite 打印看板/任务总览（无需启动 Web）：`./taskhub stats -db taskhub.db` |
 | `export` | 把数据库导出为 JSON 备份：`./taskhub export -db taskhub.db -o backup.json` |
 
 导出示例：
 
 ```bash
 ./taskhub export -db taskhub.db -o taskhub-backup.json
+```
+
+总览统计示例：
+
+```bash
+./taskhub stats
+# 输出：
+# ===== TaskHub 总览 =====
+#   看板数量 : 2
+#   用户数量 : 1
+#   任务总数 : 8
+#   ├─ 待办   : 3
+#   ├─ 进行中 : 2
+#   └─ 已完成 : 3
+#   完成率   : 37.5%
 ```
 
 备份文件包含 users / boards / tasks / tags / task_tags / sessions 全部原始数据，可用于迁移或审计。

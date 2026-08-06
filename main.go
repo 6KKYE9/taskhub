@@ -35,6 +35,8 @@ func main() {
 		fmt.Printf("TaskHub %s\n", Version)
 	case "export":
 		runExport(args)
+	case "stats":
+		runStats(args)
 	default:
 		fmt.Printf("未知子命令: %s\n", cmd)
 		fmt.Println("可用命令: serve(默认) | version | export")
@@ -113,4 +115,42 @@ func runExport(args []string) {
 
 func stringsHasPrefixDash(s string) bool {
 	return len(s) >= 1 && s[0] == '-'
+}
+
+// runStats 直接连接 SQLite 打印看板与任务的总览统计（无需启动 Web 服务）。
+func runStats(args []string) {
+	fs := flag.NewFlagSet("stats", flag.ExitOnError)
+	dbPath := fs.String("db", "taskhub.db", "SQLite 数据库文件路径")
+	_ = fs.Parse(args)
+
+	st, err := store.New(*dbPath)
+	if err != nil {
+		log.Fatalf("打开数据库失败: %v", err)
+	}
+	defer st.Close()
+
+	fmt.Println("===== TaskHub 总览 =====")
+	printTaskStats(st)
+}
+
+// printTaskStats 直接查询数据库，输出看板数、任务数、各状态分布与用户数。
+func printTaskStats(st *store.Store) {
+	db := st.DB()
+	var boards, tasks, todo, inProgress, done, users int
+	db.QueryRow(`SELECT COUNT(*) FROM boards`).Scan(&boards)
+	db.QueryRow(`SELECT COUNT(*) FROM tasks`).Scan(&tasks)
+	db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE status='todo'`).Scan(&todo)
+	db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE status='in_progress'`).Scan(&inProgress)
+	db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE status='done'`).Scan(&done)
+	db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&users)
+	fmt.Printf("  看板数量 : %d\n", boards)
+	fmt.Printf("  用户数量 : %d\n", users)
+	fmt.Printf("  任务总数 : %d\n", tasks)
+	fmt.Printf("  ├─ 待办   : %d\n", todo)
+	fmt.Printf("  ├─ 进行中 : %d\n", inProgress)
+	fmt.Printf("  └─ 已完成 : %d\n", done)
+	if tasks > 0 {
+		rate := float64(done) / float64(tasks) * 100
+		fmt.Printf("  完成率   : %.1f%%\n", rate)
+	}
 }
