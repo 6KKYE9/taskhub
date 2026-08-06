@@ -96,7 +96,7 @@ go build -o taskhub .
 ```bash
 ./taskhub stats
 # 输出：
-# ===== TaskHub 总览 =====
+# TaskHub 总览
 #   看板数量 : 2
 #   用户数量 : 1
 #   任务总数 : 8

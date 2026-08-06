@@ -176,6 +176,7 @@ func runReset(args []string) {
 }
 
 // runStats 直接连接 SQLite 打印看板与任务的总览统计（无需启动 Web 服务）。
+
 // runImport 从 export 出的 JSON 备份恢复数据库（会先清空现有数据）
 func runImport(args []string) {
 	fs := flag.NewFlagSet("import", flag.ExitOnError)
@@ -224,7 +225,7 @@ func runStats(args []string) {
 	}
 	defer st.Close()
 
-	fmt.Println("===== TaskHub 总览 =====")
+	fmt.Println("TaskHub 总览")
 	printTaskStats(st)
 }
 
