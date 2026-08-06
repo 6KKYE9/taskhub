@@ -372,3 +372,58 @@ func nullInt64(v int64) interface{} {
 	}
 	return v
 }
+
+// ---------- 数据导出（备份） ----------
+
+// ExportRow 是一行通用记录，用于 JSON 备份。
+type ExportRow struct {
+	Table string                 `json:"table"`
+	Cols  []string               `json:"columns"`
+	Rows  [][]interface{}        `json:"rows"`
+}
+
+// ExportAll 把核心表（users/boards/tasks/tags/task_tags/sessions）导出为结构化的 JSON。
+// 用于备份与迁移，保留原始列值。
+func (s *Store) ExportAll() (map[string]interface{}, error) {
+	tables := []string{"users", "boards", "tasks", "tags", "task_tags", "sessions"}
+	out := map[string]interface{}{}
+	for _, tbl := range tables {
+		rows, err := s.db.Query(`SELECT * FROM ` + tbl)
+		if err != nil {
+			return nil, fmt.Errorf("导出表 %s 失败: %w", tbl, err)
+		}
+		cols, err := rows.Columns()
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		var records [][]interface{}
+		for rows.Next() {
+			vals := make([]interface{}, len(cols))
+			ptrs := make([]interface{}, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if err := rows.Scan(ptrs...); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			// 把 []byte 转成字符串，便于 JSON 序列化
+			clean := make([]interface{}, len(vals))
+			for i, v := range vals {
+				if b, ok := v.([]byte); ok {
+					clean[i] = string(b)
+				} else {
+					clean[i] = v
+				}
+			}
+			records = append(records, clean)
+		}
+		rows.Close()
+		out[tbl] = map[string]interface{}{
+			"columns": cols,
+			"rows":    records,
+		}
+	}
+	return out, nil
+}

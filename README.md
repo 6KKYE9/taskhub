@@ -69,6 +69,28 @@ go build -o taskhub .
 | `-db` | `taskhub.db` | SQLite 数据库文件路径 |
 | `-seed` | `true` | 数据库为空时写入演示数据 |
 
+## 子命令
+
+| 命令 | 说明 |
+| ---- | ---- |
+| `serve`（默认） | 启动 Web 服务，即 `./taskhub` |
+| `version` | 打印版本号（构建时由 `-ldflags "-X main.Version=..."` 注入） |
+| `export` | 把数据库导出为 JSON 备份：`./taskhub export -db taskhub.db -o backup.json` |
+
+导出示例：
+
+```bash
+./taskhub export -db taskhub.db -o taskhub-backup.json
+```
+
+备份文件包含 users / boards / tasks / tags / task_tags / sessions 全部原始数据，可用于迁移或审计。
+
+构建时写入版本：
+
+```bash
+go build -ldflags "-X main.Version=v1.1.0" -o taskhub .
+```
+
 ## REST API
 
 所有写操作需要在请求头带上 `Authorization: Bearer <token>`（登录后返回），或携带 `session` Cookie。
