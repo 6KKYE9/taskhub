@@ -4,6 +4,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // 纯 Go SQLite 驱动，无需 CGO
@@ -438,4 +439,49 @@ func (s *Store) ExportAll() (map[string]interface{}, error) {
 		}
 	}
 	return out, nil
+}
+
+// ImportAll 把 ExportAll 导出的数据写回数据库。
+// 会先清掉现有数据（保留表结构），再按原样插入，相当于"恢复备份"。
+// 注意 id 是自增列，但 SQLite 允许显式插入，这里连同原 id 一起写回去，外键关系才对得上。
+func (s *Store) ImportAll(data map[string]interface{}) error {
+	tables := []string{"task_tags", "sessions", "tasks", "tags", "boards", "users"}
+	// 先按依赖反序清空，再正序插入
+	if err := s.Reset(); err != nil {
+		return err
+	}
+	for _, tbl := range tables {
+		raw, ok := data[tbl]
+		if !ok {
+			continue
+		}
+		obj, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		cols, _ := obj["columns"].([]interface{})
+		rows, _ := obj["rows"].([]interface{})
+		if len(cols) == 0 {
+			continue
+		}
+		colNames := make([]string, len(cols))
+		for i, c := range cols {
+			colNames[i] = fmt.Sprintf("%v", c)
+		}
+		ph := make([]string, len(colNames))
+		for i := range ph {
+			ph[i] = "?"
+		}
+		query := `INSERT INTO ` + tbl + ` (` + strings.Join(colNames, ",") + `) VALUES (` + strings.Join(ph, ",") + `)`
+		for _, r := range rows {
+			row, ok := r.([]interface{})
+			if !ok {
+				continue
+			}
+			if _, err := s.db.Exec(query, row...); err != nil {
+				return fmt.Errorf("导入表 %s 失败: %w", tbl, err)
+			}
+		}
+	}
+	return nil
 }

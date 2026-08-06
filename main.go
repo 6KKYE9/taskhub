@@ -35,6 +35,8 @@ func main() {
 		fmt.Printf("TaskHub %s\n", Version)
 	case "export":
 		runExport(args)
+	case "import":
+		runImport(args)
 	case "stats":
 		runStats(args)
 	case "help", "-help", "--help", "-h":
@@ -136,6 +138,7 @@ func printHelp() {
   version   查看版本号
   stats     直接看数据库里的看板/任务统计（不启动服务）
   export    导出整个数据库为 JSON   taskhub export [-db taskhub.db] [-o backup.json]
+  import    从备份 JSON 恢复数据     taskhub import [-db taskhub.db] [-i backup.json] --yes
   help      显示本帮助
 
 serve 的几个开关:
@@ -148,6 +151,43 @@ serve 的几个开关:
 }
 
 // runStats 直接连接 SQLite 打印看板与任务的总览统计（无需启动 Web 服务）。
+// runImport 从 export 出的 JSON 备份恢复数据库（会先清空现有数据）
+func runImport(args []string) {
+	fs := flag.NewFlagSet("import", flag.ExitOnError)
+	dbPath := fs.String("db", "taskhub.db", "SQLite 数据库文件路径")
+	in := fs.String("i", "taskhub-backup.json", "备份文件路径（export 的产物）")
+	yes := fs.Bool("yes", false, "确认覆盖现有数据")
+	_ = fs.Parse(args)
+
+	if !*yes {
+		fmt.Printf("这将用 %s 覆盖 %s 的全部数据，确认请加 --yes\n", *in, *dbPath)
+		return
+	}
+	b, err := os.ReadFile(*in)
+	if err != nil {
+		log.Fatalf("读取备份失败: %v", err)
+	}
+	var payload map[string]interface{}
+	if err := json.Unmarshal(b, &payload); err != nil {
+		log.Fatalf("解析备份失败: %v", err)
+	}
+	data, ok := payload["data"].(map[string]interface{})
+	if !ok {
+		log.Fatalf("备份格式不对，没有 data 字段")
+	}
+
+	st, err := store.New(*dbPath)
+	if err != nil {
+		log.Fatalf("打开数据库失败: %v", err)
+	}
+	defer st.Close()
+
+	if err := st.ImportAll(data); err != nil {
+		log.Fatalf("导入失败: %v", err)
+	}
+	fmt.Printf("已从 %s 恢复数据到 %s\n", *in, *dbPath)
+}
+
 func runStats(args []string) {
 	fs := flag.NewFlagSet("stats", flag.ExitOnError)
 	dbPath := fs.String("db", "taskhub.db", "SQLite 数据库文件路径")
