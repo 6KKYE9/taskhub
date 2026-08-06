@@ -37,13 +37,15 @@ func main() {
 		runExport(args)
 	case "import":
 		runImport(args)
+	case "reset":
+		runReset(args)
 	case "stats":
 		runStats(args)
 	case "help", "-help", "--help", "-h":
 		printHelp()
 	default:
 		fmt.Printf("未知子命令: %s\n", cmd)
-		fmt.Println("可用命令: serve(默认) | version | stats | export | help")
+		fmt.Println("可用命令: serve(默认) | version | reset | stats | export | import | help")
 		os.Exit(1)
 	}
 }
@@ -136,6 +138,7 @@ func printHelp() {
 命令:
   serve     启动 Web 服务（默认）  taskhub serve [-addr :8080] [-db taskhub.db] [-seed] [-reset]
   version   查看版本号
+  reset     清空所有数据（不启动服务） taskhub reset [-db taskhub.db] --yes
   stats     直接看数据库里的看板/任务统计（不启动服务）
   export    导出整个数据库为 JSON   taskhub export [-db taskhub.db] [-o backup.json]
   import    从备份 JSON 恢复数据     taskhub import [-db taskhub.db] [-i backup.json] --yes
@@ -148,6 +151,28 @@ serve 的几个开关:
   -reset  启动前清空所有数据，通常配合 -seed 重新写一份
 
 启动后访问 http://localhost:8080 ，默认账号 demo / demo123`)
+}
+
+// runReset 不启动服务，直接清空数据库（不可逆）。
+func runReset(args []string) {
+	fs := flag.NewFlagSet("reset", flag.ExitOnError)
+	dbPath := fs.String("db", "taskhub.db", "SQLite 数据库文件路径")
+	yes := fs.Bool("yes", false, "确认清空，不加此参数不会执行")
+	_ = fs.Parse(args)
+
+	if !*yes {
+		fmt.Printf("这将清空 %s 的全部数据且无法恢复，确认请加 --yes\n", *dbPath)
+		return
+	}
+	st, err := store.New(*dbPath)
+	if err != nil {
+		log.Fatalf("打开数据库失败: %v", err)
+	}
+	defer st.Close()
+	if err := st.Reset(); err != nil {
+		log.Fatalf("清空失败: %v", err)
+	}
+	fmt.Printf("已清空 %s 的全部数据\n", *dbPath)
 }
 
 // runStats 直接连接 SQLite 打印看板与任务的总览统计（无需启动 Web 服务）。
