@@ -38,8 +38,8 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// Reset 清空全部业务数据（保留表结构）。用于演示或重新开始。
-// 注意：会删除用户、看板、任务、标签与会话等所有数据，操作不可逆。
+// Reset 把业务数据全清了（表还在），想从头来一遍时用。
+// 提醒：用户/看板/任务/标签/会话都会没，没得撤。
 func (s *Store) Reset() error {
 	tables := []string{"task_tags", "sessions", "tasks", "tags", "boards", "users"}
 	for _, tbl := range tables {
