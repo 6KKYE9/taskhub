@@ -37,9 +37,11 @@ func main() {
 		runExport(args)
 	case "stats":
 		runStats(args)
+	case "help", "-help", "--help", "-h":
+		printHelp()
 	default:
 		fmt.Printf("未知子命令: %s\n", cmd)
-		fmt.Println("可用命令: serve(默认) | version | stats | export")
+		fmt.Println("可用命令: serve(默认) | version | stats | export | help")
 		os.Exit(1)
 	}
 }
@@ -123,6 +125,26 @@ func runExport(args []string) {
 
 func stringsHasPrefixDash(s string) bool {
 	return len(s) >= 1 && s[0] == '-'
+}
+
+// printHelp 把常用命令列出来，省得每次去翻 README
+func printHelp() {
+	fmt.Println(`TaskHub - 轻量任务看板
+
+命令:
+  serve     启动 Web 服务（默认）  taskhub serve [-addr :8080] [-db taskhub.db] [-seed] [-reset]
+  version   查看版本号
+  stats     直接看数据库里的看板/任务统计（不启动服务）
+  export    导出整个数据库为 JSON   taskhub export [-db taskhub.db] [-o backup.json]
+  help      显示本帮助
+
+serve 的几个开关:
+  -addr   监听地址，默认 :8080
+  -db     数据库文件，默认 taskhub.db
+  -seed   数据库为空时写入演示数据（默认开）
+  -reset  启动前清空所有数据，通常配合 -seed 重新写一份
+
+启动后访问 http://localhost:8080 ，默认账号 demo / demo123`)
 }
 
 // runStats 直接连接 SQLite 打印看板与任务的总览统计（无需启动 Web 服务）。
