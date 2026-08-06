@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"taskhub/internal/api"
 	"taskhub/internal/service"
@@ -41,6 +42,8 @@ func main() {
 		runReset(args)
 	case "stats":
 		runStats(args)
+	case "due":
+		runDue(args)
 	case "help", "-help", "--help", "-h":
 		printHelp()
 	default:
@@ -140,6 +143,7 @@ func printHelp() {
   version   查看版本号
   reset     清空所有数据（不启动服务） taskhub reset [-db taskhub.db] --yes
   stats     直接看数据库里的看板/任务统计（不启动服务）
+  due       列出未完成且设了截止日期的任务（逾期/剩余天数）
   export    导出整个数据库为 JSON   taskhub export [-db taskhub.db] [-o backup.json]
   import    从备份 JSON 恢复数据     taskhub import [-db taskhub.db] [-i backup.json] --yes
   help      显示本帮助
@@ -227,6 +231,45 @@ func runStats(args []string) {
 
 	fmt.Println("TaskHub 总览")
 	printTaskStats(st)
+}
+
+// runDue 列出还没做完、又设了截止日期的任务，按到期时间排，过期的标出来。
+func runDue(args []string) {
+	fs := flag.NewFlagSet("due", flag.ExitOnError)
+	dbPath := fs.String("db", "taskhub.db", "SQLite 数据库文件路径")
+	_ = fs.Parse(args)
+
+	st, err := store.New(*dbPath)
+	if err != nil {
+		log.Fatalf("打开数据库失败: %v", err)
+	}
+	defer st.Close()
+
+	tasks, err := st.DueTasks()
+	if err != nil {
+		log.Fatalf("查询失败: %v", err)
+	}
+	if len(tasks) == 0 {
+		fmt.Println("没有待办且设了截止日期的任务，挺轻松～")
+		return
+	}
+	now := time.Now()
+	fmt.Println("待办截止提醒（按到期时间）")
+	for _, t := range tasks {
+		status := "待办"
+		if t.Status == "in_progress" {
+			status = "进行中"
+		}
+		due := t.DueDate.Format("2006-01-02")
+		left := int(t.DueDate.Sub(now).Hours() / 24)
+		when := fmt.Sprintf("还有 %d 天", left)
+		if left < 0 {
+			when = fmt.Sprintf("已逾期 %d 天", -left)
+		} else if left == 0 {
+			when = "就是今天"
+		}
+		fmt.Printf("  [%s] P%d %s  →  %s (%s)\n", status, t.Priority, t.Title, due, when)
+	}
 }
 
 // printTaskStats 直接查询数据库，输出看板数、任务数、各状态分布与用户数。

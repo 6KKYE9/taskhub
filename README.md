@@ -83,6 +83,7 @@ go build -o taskhub .
 | `serve`（默认） | 启动 Web 服务，即 `./taskhub` |
 | `version` | 打印版本号（构建时由 `-ldflags "-X main.Version=..."` 注入） |
 | `stats` | 直接读 SQLite 打印看板/任务总览（无需启动 Web）：`./taskhub stats -db taskhub.db` |
+| `due` | 列出未完成且有截止日期的任务，标注逾期/剩余天数：`./taskhub due -db taskhub.db` |
 | `export` | 把数据库导出为 JSON 备份：`./taskhub export -db taskhub.db -o backup.json` |
 
 导出示例：
@@ -104,6 +105,18 @@ go build -o taskhub .
 #   ├─ 进行中 : 2
 #   └─ 已完成 : 3
 #   完成率   : 37.5%
+```
+
+截止提醒示例：
+
+```bash
+./taskhub due
+# 输出：
+# 待办截止提醒（按到期时间）
+#   [进行中] P3 实现用户登录接口  →  2026-08-07 (还有 1 天)
+#   [进行中] P2 编写前端看板页面  →  2026-08-08 (还有 2 天)
+#   [待办]   P2 补充单元测试用例  →  2026-08-10 (还有 4 天)
+#   [待办]   P1 准备部署文档      →  2026-08-12 (还有 6 天)
 ```
 
 备份文件包含 users / boards / tasks / tags / task_tags / sessions 全部原始数据，可用于迁移或审计。

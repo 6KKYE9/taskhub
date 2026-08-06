@@ -378,6 +378,39 @@ func (s *Store) Stats(ownerID int64) (map[string]int, error) {
 	return out, nil
 }
 
+// DueTasks 返回所有「未做完且有截止日期」的任务，按到期时间从近到远排。
+// 用于命令行里快速看哪些事该抓紧了（已 done / archived 的不算）。
+func (s *Store) DueTasks() ([]model.Task, error) {
+	query := `SELECT id, board_id, title, description, status, priority, assignee_id, due_date, created_at, updated_at
+               FROM tasks
+               WHERE due_date IS NOT NULL AND status NOT IN ('done','archived')
+               ORDER BY due_date ASC`
+	rows, err := s.db.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Task
+	for rows.Next() {
+		var t model.Task
+		var st string
+		var due *time.Time
+		var assignee sql.NullInt64
+		if err := rows.Scan(&t.ID, &t.BoardID, &t.Title, &t.Description, &st, &t.Priority, &assignee, &due, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		t.Status = model.TaskStatus(st)
+		if assignee.Valid {
+			t.AssigneeID = assignee.Int64
+		}
+		if due != nil {
+			t.DueDate = due
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // nullInt64 把 0 转换为 SQL NULL（用于可选外键）。
 func nullInt64(v int64) interface{} {
 	if v == 0 {
