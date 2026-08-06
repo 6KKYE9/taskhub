@@ -68,6 +68,13 @@ go build -o taskhub .
 | `-addr` | `:8080` | HTTP 监听地址 |
 | `-db` | `taskhub.db` | SQLite 数据库文件路径 |
 | `-seed` | `true` | 数据库为空时写入演示数据 |
+| `-reset` | `false` | 启动前清空所有数据（不可逆），通常配合 `-seed` 重新写入演示数据 |
+
+要彻底重新开始（清空用户、看板、任务、标签、会话），再写入一份全新的演示数据：
+
+```bash
+./taskhub -reset -seed
+```
 
 ## 子命令
 

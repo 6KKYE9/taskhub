@@ -39,7 +39,7 @@ func main() {
 		runStats(args)
 	default:
 		fmt.Printf("未知子命令: %s\n", cmd)
-		fmt.Println("可用命令: serve(默认) | version | export")
+		fmt.Println("可用命令: serve(默认) | version | stats | export")
 		os.Exit(1)
 	}
 }
@@ -49,6 +49,7 @@ func runServe(args []string) {
 	addr := fs.String("addr", ":8080", "HTTP 监听地址")
 	dbPath := fs.String("db", "taskhub.db", "SQLite 数据库文件路径")
 	seed := fs.Bool("seed", true, "若数据库为空则写入演示数据")
+	reset := fs.Bool("reset", false, "启动前清空所有数据（不可逆，建议配合 -seed 重新写入演示数据）")
 	_ = fs.Parse(args)
 
 	st, err := store.New(*dbPath)
@@ -56,6 +57,13 @@ func runServe(args []string) {
 		log.Fatalf("初始化数据库失败: %v", err)
 	}
 	defer st.Close()
+
+	if *reset {
+		if err := st.Reset(); err != nil {
+			log.Fatalf("重置数据库失败: %v", err)
+		}
+		log.Println("已清空所有数据，正在重新写入演示数据（若开启 -seed）")
+	}
 
 	authSvc := service.NewAuthService(st)
 	taskSvc := service.NewTaskService(st)
