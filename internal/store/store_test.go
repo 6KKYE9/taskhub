@@ -120,3 +120,85 @@ func TestSessionExpiry(t *testing.T) {
 		t.Fatalf("删除后会话应为 nil，实际 %+v", got)
 	}
 }
+
+// UpdateTask 只改标题时，不应把指派人 / 截止日期清掉（之前的部分更新 bug）
+func TestUpdateKeepsUnchangedFields(t *testing.T) {
+	s := newTestStore(t)
+	bid, _ := s.CreateBoard(&model.Board{OwnerID: 1, Name: "B", Color: "#fff"})
+	due := time.Now().Add(48 * time.Hour)
+	tid, _ := s.CreateTask(&model.Task{
+		BoardID: bid, Title: "T", Status: model.StatusTodo, Priority: 2, AssigneeID: 1, DueDate: &due,
+	})
+
+	// 模拟 API 只传了标题，其余字段为默认零值
+	patch := &model.Task{ID: tid, Title: "改个标题", Status: model.StatusTodo, Priority: 2}
+	if err := s.UpdateTask(patch); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetTask(tid)
+	if got.AssigneeID != 1 {
+		t.Fatalf("更新后 assignee 应保留 1，实际 %d", got.AssigneeID)
+	}
+	if got.DueDate == nil {
+		t.Fatalf("更新后 due_date 应保留，实际被清空")
+	}
+	if got.Title != "改个标题" {
+		t.Fatalf("标题应更新为改个标题，实际 %q", got.Title)
+	}
+}
+
+// ImportAll 中途失败时整体回滚，旧数据不能被清空（之前非原子恢复会丢数据）
+func TestImportRollsBackOnError(t *testing.T) {
+	s := newTestStore(t)
+	bid, _ := s.CreateBoard(&model.Board{OwnerID: 1, Name: "原看板", Color: "#fff"})
+	s.CreateTask(&model.Task{BoardID: bid, Title: "原任务", Status: model.StatusTodo})
+
+	// users 里塞了两条 username 相同的记录，UNIQUE 约束会触发报错并整体回滚
+	bad := map[string]interface{}{
+		"users": map[string]interface{}{
+			"columns": []interface{}{"id", "username", "email", "password_hash", "display_name", "created_at"},
+			"rows": []interface{}{
+				[]interface{}{1, "tester", "t@x.com", "x", "测试员", "2026-01-01 00:00:00"},
+				[]interface{}{2, "tester", "t2@x.com", "y", "测试员2", "2026-01-01 00:00:00"},
+			},
+		},
+		"boards":    map[string]interface{}{"columns": []interface{}{"id", "owner_id", "name", "color", "created_at"}, "rows": []interface{}{[]interface{}{1, 1, "B", "#fff", "2026-01-01 00:00:00"}}},
+		"tasks":     map[string]interface{}{"columns": []interface{}{"id", "board_id", "title", "description", "status", "priority", "assignee_id", "due_date", "created_at", "updated_at"}, "rows": []interface{}{[]interface{}{1, 1, "坏数据", "", "todo", 2, nil, nil, "2026-01-01 00:00:00", "2026-01-01 00:00:00"}}},
+		"tags":      map[string]interface{}{"columns": []interface{}{"id", "name", "color"}, "rows": []interface{}{}},
+		"task_tags": map[string]interface{}{"columns": []interface{}{"task_id", "tag_id"}, "rows": []interface{}{}},
+		"sessions":  map[string]interface{}{"columns": []interface{}{"token", "user_id", "expires_at"}, "rows": []interface{}{}},
+	}
+	if err := s.ImportAll(bad); err == nil {
+		t.Fatal("预期导入因 username 重复失败")
+	}
+	boards, _ := s.ListBoardsByOwner(1)
+	if len(boards) != 1 || boards[0].Name != "原看板" {
+		t.Fatalf("导入失败后原看板应还在，实际 %+v", boards)
+	}
+	tasks, _ := s.ListTasksByBoard(bid, "")
+	if len(tasks) != 1 || tasks[0].Title != "原任务" {
+		t.Fatalf("导入失败后原任务应还在，实际 %+v", tasks)
+	}
+}
+
+// ImportAll 成功时应还原出备份里的所有数据（含标签关联）
+func TestImportRoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	bid, _ := s.CreateBoard(&model.Board{OwnerID: 1, Name: "B", Color: "#fff"})
+	tid, _ := s.CreateTask(&model.Task{BoardID: bid, Title: "T", Status: model.StatusTodo})
+
+	data, err := s.ExportAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 再建点数据，验证导入会先清空再还原
+	s.CreateTask(&model.Task{BoardID: bid, Title: "多余", Status: model.StatusTodo})
+
+	if err := s.ImportAll(data); err != nil {
+		t.Fatal(err)
+	}
+	tasks, _ := s.ListTasksByBoard(bid, "")
+	if len(tasks) != 1 || tasks[0].ID != tid {
+		t.Fatalf("导入后应只剩备份里的 1 条任务，实际 %+v", tasks)
+	}
+}

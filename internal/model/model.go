@@ -34,22 +34,22 @@ const (
 
 // Task 表示看板上的一条任务。
 type Task struct {
-	ID          int64     `json:"id"`
-	BoardID     int64     `json:"board_id"`
-	Title       string    `json:"title"`
-	Description string    `json:"description"`
+	ID          int64      `json:"id"`
+	BoardID     int64      `json:"board_id"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
 	Status      TaskStatus `json:"status"`
-	Priority    int       `json:"priority"` // 1=低 2=中 3=高
-	AssigneeID  int64     `json:"assignee_id,omitempty"`
+	Priority    int        `json:"priority"` // 1=低 2=中 3=高
+	AssigneeID  int64      `json:"assignee_id,omitempty"`
 	DueDate     *time.Time `json:"due_date,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 // Tag 表示一个标签。
 type Tag struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
 	Color string `json:"color"`
 }
 

@@ -129,10 +129,10 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Username     string `json:"username"`
-		Email        string `json:"email"`
-		DisplayName  string `json:"display_name"`
-		Password     string `json:"password"`
+		Username    string `json:"username"`
+		Email       string `json:"email"`
+		DisplayName string `json:"display_name"`
+		Password    string `json:"password"`
 	}
 	if err := readJSON(r, &body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
@@ -251,12 +251,12 @@ func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, tasks)
 	case http.MethodPost:
 		var body struct {
-			BoardID     int64           `json:"board_id"`
-			Title       string          `json:"title"`
-			Description string          `json:"description"`
+			BoardID     int64            `json:"board_id"`
+			Title       string           `json:"title"`
+			Description string           `json:"description"`
 			Status      model.TaskStatus `json:"status"`
-			Priority    int             `json:"priority"`
-			DueDate     string          `json:"due_date"` // "2006-01-02"
+			Priority    int              `json:"priority"`
+			DueDate     string           `json:"due_date"` // "2006-01-02"
 		}
 		if err := readJSON(r, &body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
@@ -289,11 +289,11 @@ func (s *Server) handleTaskByID(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPut, http.MethodPatch:
 		var body struct {
-			Title       string          `json:"title"`
-			Description string          `json:"description"`
+			Title       string           `json:"title"`
+			Description string           `json:"description"`
 			Status      model.TaskStatus `json:"status"`
-			Priority    int             `json:"priority"`
-			DueDate     string          `json:"due_date"`
+			Priority    int              `json:"priority"`
+			DueDate     string           `json:"due_date"`
 		}
 		if err := readJSON(r, &body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})

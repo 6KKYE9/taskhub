@@ -263,11 +263,45 @@ func (s *Store) ListTasksByBoard(boardID int64, status string) ([]model.Task, er
 	return out, rows.Err()
 }
 
-// UpdateTask 更新任务字段（部分更新，仅非默认字段）。
+// UpdateTask 更新任务字段。只覆盖调用方显式给的非零字段，其余保留原值，
+// 避免上层只传部分字段时把 assignee / due_date 误写成空（之前的 bug）。
 func (s *Store) UpdateTask(t *model.Task) error {
-	_, err := s.db.Exec(
+	orig, err := s.GetTask(t.ID)
+	if err != nil {
+		return err
+	}
+	if orig == nil {
+		return fmt.Errorf("任务不存在: id=%d", t.ID)
+	}
+	title := t.Title
+	if title == "" {
+		title = orig.Title
+	}
+	desc := t.Description
+	if desc == "" {
+		desc = orig.Description
+	}
+	status := t.Status
+	if status == "" {
+		status = orig.Status
+	}
+	priority := t.Priority
+	if priority == 0 {
+		priority = orig.Priority
+	}
+	assignee := t.AssigneeID
+	if assignee == 0 {
+		assignee = orig.AssigneeID
+	}
+	var due *time.Time
+	if t.DueDate != nil {
+		due = t.DueDate
+	} else {
+		due = orig.DueDate
+	}
+	_, err = s.db.Exec(
 		`UPDATE tasks SET title=?, description=?, status=?, priority=?, assignee_id=?, due_date=?, updated_at=? WHERE id=?`,
-		t.Title, t.Description, string(t.Status), t.Priority, nullInt64(t.AssigneeID), t.DueDate, time.Now(), t.ID)
+		title, desc, string(status), priority, nullInt64(assignee), due, time.Now(), t.ID)
 	return err
 }
 
@@ -423,9 +457,9 @@ func nullInt64(v int64) interface{} {
 
 // ExportRow 是一行通用记录，用于 JSON 备份。
 type ExportRow struct {
-	Table string                 `json:"table"`
-	Cols  []string               `json:"columns"`
-	Rows  [][]interface{}        `json:"rows"`
+	Table string          `json:"table"`
+	Cols  []string        `json:"columns"`
+	Rows  [][]interface{} `json:"rows"`
 }
 
 // ExportAll 把核心表（users/boards/tasks/tags/task_tags/sessions）导出为结构化的 JSON。
@@ -442,6 +476,11 @@ func (s *Store) ExportAll() (map[string]interface{}, error) {
 		if err != nil {
 			rows.Close()
 			return nil, err
+		}
+		// 转成 []interface{}，和 ImportAll 里断言的类型对上，否则导入时断言失败会整表跳过
+		colIface := make([]interface{}, len(cols))
+		for i, c := range cols {
+			colIface[i] = c
 		}
 		var records [][]interface{}
 		for rows.Next() {
@@ -467,7 +506,7 @@ func (s *Store) ExportAll() (map[string]interface{}, error) {
 		}
 		rows.Close()
 		out[tbl] = map[string]interface{}{
-			"columns": cols,
+			"columns": colIface,
 			"rows":    records,
 		}
 	}
@@ -478,12 +517,29 @@ func (s *Store) ExportAll() (map[string]interface{}, error) {
 // 会先清掉现有数据（保留表结构），再按原样插入，相当于"恢复备份"。
 // 注意 id 是自增列，但 SQLite 允许显式插入，这里连同原 id 一起写回去，外键关系才对得上。
 func (s *Store) ImportAll(data map[string]interface{}) error {
-	tables := []string{"task_tags", "sessions", "tasks", "tags", "boards", "users"}
-	// 先按依赖反序清空，再正序插入
-	if err := s.Reset(); err != nil {
+	// 清空要按依赖反序（子表先清），插入要按依赖正序（父表先插），否则外键会报错
+	deleteOrder := []string{"task_tags", "sessions", "tasks", "tags", "boards", "users"}
+	insertOrder := []string{"users", "boards", "tasks", "tags", "task_tags", "sessions"}
+	// 整个恢复过程放进一个事务：先清空再插入，任意一步失败就整体回滚，
+	// 这样哪怕备份里有问题，也不会把现有数据清了却恢复不完整（之前会丢数据）。
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	for _, tbl := range tables {
+	rollback := func(e error) error {
+		_ = tx.Rollback()
+		return e
+	}
+	if _, err := tx.Exec(`PRAGMA foreign_keys = ON;`); err != nil {
+		return rollback(fmt.Errorf("开启外键失败: %w", err))
+	}
+	// 先按依赖反序清空
+	for _, tbl := range deleteOrder {
+		if _, err := tx.Exec(`DELETE FROM ` + tbl); err != nil {
+			return rollback(fmt.Errorf("清空表 %s 失败: %w", tbl, err))
+		}
+	}
+	for _, tbl := range insertOrder {
 		raw, ok := data[tbl]
 		if !ok {
 			continue
@@ -493,7 +549,18 @@ func (s *Store) ImportAll(data map[string]interface{}) error {
 			continue
 		}
 		cols, _ := obj["columns"].([]interface{})
-		rows, _ := obj["rows"].([]interface{})
+		var rows [][]interface{}
+		switch r := obj["rows"].(type) {
+		case [][]interface{}:
+			rows = r
+		case []interface{}:
+			// 兼容手写/外部构造的单层 []interface{} 包一行的情况
+			for _, e := range r {
+				if rr, ok := e.([]interface{}); ok {
+					rows = append(rows, rr)
+				}
+			}
+		}
 		if len(cols) == 0 {
 			continue
 		}
@@ -506,15 +573,14 @@ func (s *Store) ImportAll(data map[string]interface{}) error {
 			ph[i] = "?"
 		}
 		query := `INSERT INTO ` + tbl + ` (` + strings.Join(colNames, ",") + `) VALUES (` + strings.Join(ph, ",") + `)`
-		for _, r := range rows {
-			row, ok := r.([]interface{})
-			if !ok {
-				continue
-			}
-			if _, err := s.db.Exec(query, row...); err != nil {
-				return fmt.Errorf("导入表 %s 失败: %w", tbl, err)
+		for _, row := range rows {
+			if _, err := tx.Exec(query, row...); err != nil {
+				return rollback(fmt.Errorf("导入表 %s 失败: %w", tbl, err))
 			}
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return rollback(fmt.Errorf("提交导入失败: %w", err))
 	}
 	return nil
 }
