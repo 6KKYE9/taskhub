@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -137,4 +136,4 @@ func (a *AuthService) Authenticate(token string) (int64, error) {
 	return u.ID, nil
 }
 
-var _ = fmt.Sprintf // 保留格式化引用以防后续扩展
+

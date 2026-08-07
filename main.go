@@ -94,6 +94,15 @@ func runServe(args []string) {
 	server := api.NewServer(svc)
 	handler := server.Handler(webDir)
 
+	// 后台定期清理过期会话，避免数据库中残留死 session
+	go func() {
+		for range time.Tick(15 * time.Minute) {
+			if n, err := st.CleanupExpiredSessions(); err == nil && n > 0 {
+				log.Printf("清理了 %d 条过期会话", n)
+			}
+		}
+	}()
+
 	fmt.Printf("TaskHub %s 已启动 → http://localhost%s\n", Version, *addr)
 	fmt.Println("默认演示账号: demo / demo123")
 	log.Fatal(http.ListenAndServe(*addr, handler))
