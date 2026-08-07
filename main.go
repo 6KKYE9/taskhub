@@ -276,12 +276,20 @@ func runDue(args []string) {
 func printTaskStats(st *store.Store) {
 	db := st.DB()
 	var boards, tasks, todo, inProgress, done, users int
-	db.QueryRow(`SELECT COUNT(*) FROM boards`).Scan(&boards)
-	db.QueryRow(`SELECT COUNT(*) FROM tasks`).Scan(&tasks)
-	db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE status='todo'`).Scan(&todo)
-	db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE status='in_progress'`).Scan(&inProgress)
-	db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE status='done'`).Scan(&done)
-	db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&users)
+	errs := []error{
+		db.QueryRow(`SELECT COUNT(*) FROM boards`).Scan(&boards),
+		db.QueryRow(`SELECT COUNT(*) FROM tasks`).Scan(&tasks),
+		db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE status='todo'`).Scan(&todo),
+		db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE status='in_progress'`).Scan(&inProgress),
+		db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE status='done'`).Scan(&done),
+		db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&users),
+	}
+	for _, e := range errs {
+		if e != nil {
+			log.Printf("统计查询出错: %v", e)
+			return
+		}
+	}
 	fmt.Printf("  看板数量 : %d\n", boards)
 	fmt.Printf("  用户数量 : %d\n", users)
 	fmt.Printf("  任务总数 : %d\n", tasks)

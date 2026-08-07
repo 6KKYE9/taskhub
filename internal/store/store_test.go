@@ -202,3 +202,98 @@ func TestImportRoundTrip(t *testing.T) {
 		t.Fatalf("导入后应只剩备份里的 1 条任务，实际 %+v", tasks)
 	}
 }
+
+func TestImportRejectsBadColumn(t *testing.T) {
+	s := newTestStore(t)
+	bad := map[string]interface{}{
+		"users": map[string]interface{}{
+			// 列名里塞了一个不存在的列 "injected_column"
+			"columns": []interface{}{"id", "username", "injected_column", "email", "password_hash", "display_name", "created_at"},
+			"rows":    []interface{}{},
+		},
+		"boards":    map[string]interface{}{"columns": []interface{}{"id", "owner_id", "name", "color", "created_at"}, "rows": []interface{}{}},
+		"tasks":     map[string]interface{}{"columns": []interface{}{"id", "board_id", "title", "description", "status", "priority", "assignee_id", "due_date", "created_at", "updated_at"}, "rows": []interface{}{}},
+		"tags":      map[string]interface{}{"columns": []interface{}{"id", "name", "color"}, "rows": []interface{}{}},
+		"task_tags": map[string]interface{}{"columns": []interface{}{"task_id", "tag_id"}, "rows": []interface{}{}},
+		"sessions":  map[string]interface{}{"columns": []interface{}{"token", "user_id", "expires_at"}, "rows": []interface{}{}},
+	}
+	err := s.ImportAll(bad)
+	if err == nil {
+		t.Fatal("预期因非法列名报错")
+	}
+}
+
+func TestExpiredSessionCleanup(t *testing.T) {
+	s := newTestStore(t)
+	// 插入一个已过期的会话
+	_, err := s.DB().Exec(`INSERT INTO sessions (token, user_id, expires_at) VALUES ('expired-tok', 1, datetime('now', '-1 hour'))`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// GetSession 遇到过期应返回 nil 并删掉
+	se, err := s.GetSession("expired-tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if se != nil {
+		t.Fatal("过期会话应返回 nil")
+	}
+	// 再次查询应不存在
+	se, _ = s.GetSession("expired-tok")
+	if se != nil {
+		t.Fatal("过期会话应已被删除")
+	}
+}
+
+func TestCleanupExpiredSessions(t *testing.T) {
+	s := newTestStore(t)
+	// 插入有效和过期会话各一条
+	_ = s.CreateSession(&model.Session{Token: "active", UserID: 1, ExpiresAt: time.Now().Add(time.Hour)})
+	_, _ = s.DB().Exec(`INSERT INTO sessions (token, user_id, expires_at) VALUES ('old1', 1, datetime('now', '-2 hour'))`)
+	_, _ = s.DB().Exec(`INSERT INTO sessions (token, user_id, expires_at) VALUES ('old2', 1, datetime('now', '-1 day'))`)
+
+	n, err := s.CleanupExpiredSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("应清理 2 条过期会话，实际 %d", n)
+	}
+	// 有效会话还在
+	se, _ := s.GetSession("active")
+	if se == nil {
+		t.Fatal("有效会话不应被清理")
+	}
+}
+
+func TestStatsDefault(t *testing.T) {
+	s := newTestStore(t)
+	stats, err := s.Stats(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats["boards"] != 0 {
+		t.Fatalf("无看板时 boards 应为 0，实际 %d", stats["boards"])
+	}
+	if stats["tasks"] != 0 {
+		t.Fatalf("无任务时 tasks 应为 0，实际 %d", stats["tasks"])
+	}
+	// 建点数据再查
+	bid, _ := s.CreateBoard(&model.Board{OwnerID: 1, Name: "B", Color: "#fff"})
+	s.CreateTask(&model.Task{BoardID: bid, Title: "T", Status: model.StatusTodo})
+	s.CreateTask(&model.Task{BoardID: bid, Title: "T2", Status: model.StatusTodo})
+	s.CreateTask(&model.Task{BoardID: bid, Title: "D", Status: model.StatusDone})
+	stats, _ = s.Stats(1)
+	if stats["boards"] != 1 {
+		t.Fatalf("看板数应为 1，实际 %d", stats["boards"])
+	}
+	if stats["tasks"] != 3 {
+		t.Fatalf("任务总数应为 3，实际 %d", stats["tasks"])
+	}
+	if stats["todo"] != 2 {
+		t.Fatalf("todo 应为 2，实际 %d", stats["todo"])
+	}
+	if stats["done"] != 1 {
+		t.Fatalf("done 应为 1，实际 %d", stats["done"])
+	}
+}

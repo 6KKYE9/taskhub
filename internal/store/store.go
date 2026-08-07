@@ -360,7 +360,7 @@ func (s *Store) CreateSession(session *model.Session) error {
 	return err
 }
 
-// GetSession 按令牌查询会话（过期返回 nil）。
+// GetSession 按令牌查询会话（过期返回 nil，顺手删掉过期记录防泄漏）。
 func (s *Store) GetSession(token string) (*model.Session, error) {
 	se := &model.Session{}
 	err := s.db.QueryRow(`SELECT token, user_id, expires_at FROM sessions WHERE token = ?`, token).
@@ -372,9 +372,19 @@ func (s *Store) GetSession(token string) (*model.Session, error) {
 		return nil, err
 	}
 	if time.Now().After(se.ExpiresAt) {
+		_ = s.DeleteSession(token)
 		return nil, nil
 	}
 	return se, nil
+}
+
+// CleanupExpiredSessions 清理所有已过期的会话记录，返回清理数量。
+func (s *Store) CleanupExpiredSessions() (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at <= datetime('now')`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // DeleteSession 删除会话（登出）。
@@ -513,6 +523,17 @@ func (s *Store) ExportAll() (map[string]interface{}, error) {
 	return out, nil
 }
 
+// validColumns 是每个表允许的列名白名单，ImportAll 用。
+// 备份 JSON 里的列名必须在这个集合里才允许拼进 SQL，防止注入。
+var validColumns = map[string]map[string]bool{
+	"users":     {"id": true, "username": true, "email": true, "password_hash": true, "display_name": true, "created_at": true},
+	"boards":    {"id": true, "owner_id": true, "name": true, "color": true, "created_at": true},
+	"tasks":     {"id": true, "board_id": true, "title": true, "description": true, "status": true, "priority": true, "assignee_id": true, "due_date": true, "created_at": true, "updated_at": true},
+	"tags":      {"id": true, "name": true, "color": true},
+	"task_tags": {"task_id": true, "tag_id": true},
+	"sessions":  {"token": true, "user_id": true, "expires_at": true},
+}
+
 // ImportAll 把 ExportAll 导出的数据写回数据库。
 // 会先清掉现有数据（保留表结构），再按原样插入，相当于"恢复备份"。
 // 注意 id 是自增列，但 SQLite 允许显式插入，这里连同原 id 一起写回去，外键关系才对得上。
@@ -567,6 +588,14 @@ func (s *Store) ImportAll(data map[string]interface{}) error {
 		colNames := make([]string, len(cols))
 		for i, c := range cols {
 			colNames[i] = fmt.Sprintf("%v", c)
+		}
+		// 白名单校验：列名必须在该表的合法列集合里，防止备份 JSON 里塞恶意内容注入 SQL
+		if allowed, ok := validColumns[tbl]; ok {
+			for _, cn := range colNames {
+				if !allowed[cn] {
+					return rollback(fmt.Errorf("表 %s 含非法列名: %q", tbl, cn))
+				}
+			}
 		}
 		ph := make([]string, len(colNames))
 		for i := range ph {
