@@ -1,15 +1,17 @@
 # TaskHub
 
-轻量任务看板（Kanban）应用。后端用纯 Go 实现的 SQLite 驱动（modernc.org/sqlite，无 CGO），前端是不依赖框架的单页界面，整个应用编译成一个二进制文件就能跑。
+团队进度到底卡在哪了？别再开 8 个群聊、刷 5 个表格、最后还是靠@所有人喊"谁把那事做了"了。
 
-## 功能
+TaskHub 是个轻量任务看板（Kanban）：一块看板、几张任务卡、待办/进行中/已完成三栏拖一拖，谁该干啥一目了然。后端是纯 Go 写的 SQLite（没有 CGO、不用装数据库），前端是不依赖框架的单页，整个东西编译成一个二进制就能跑，不折腾。
 
-- 用户注册 / 登录（基于会话令牌的鉴权）
-- 多块看板，每块看板下管理任务
-- 任务状态流转：待办 / 进行中 / 已完成
-- 优先级、截止日期、标签
-- 仪表盘统计（看板数、各状态任务数）
-- REST API + 网页界面
+## 有啥
+
+- 注册 / 登录（基于会话令牌，自己用够用）
+- 多块看板，每块下面管任务
+- 状态流转：待办 / 进行中 / 已完成
+- 优先级、截止日期、标签一个不少
+- 仪表盘统计看板数和各状态任务数
+- REST API + 网页界面都有
 
 ## 技术栈
 
@@ -20,23 +22,18 @@
 | Web | 标准库 `net/http` + 原生 JS 前端 |
 | 认证 | 随机盐 SHA-256 密码哈希 + 会话令牌 |
 
-## 快速开始
+## 跑起来
 
 ```bash
-# 直接运行（会自动写入演示数据）
-go run .
-
-# 或者编译后运行
+go run .          # 自动写入演示数据
+# 或者
 go build -o taskhub .
 ./taskhub
 ```
 
-启动后访问 http://localhost:8080 。默认演示账号：
+开浏览器进 http://localhost:8080 。演示账号：`demo` / `demo123`。
 
-- 用户名：`demo`
-- 密码：`demo123`
-
-不想用演示数据，可以关掉：
+不想看演示数据：
 
 ```bash
 ./taskhub -seed=false
@@ -47,62 +44,50 @@ go build -o taskhub .
 | 参数 | 默认值 | 说明 |
 | ---- | ---- | ---- |
 | `-addr` | `:8080` | HTTP 监听地址 |
-| `-db` | `taskhub.db` | SQLite 数据库文件路径 |
-| `-seed` | `true` | 数据库为空时写入演示数据 |
-| `-reset` | `false` | 启动前清空所有数据（不可逆），通常配合 `-seed` 重新写入演示数据 |
+| `-db` | `taskhub.db` | SQLite 文件路径 |
+| `-seed` | `true` | 库空时写演示数据 |
+| `-reset` | `false` | 启动前清空所有数据（不可逆），通常配 `-seed` 重写一份 |
 
-彻底重新开始（清空用户、看板、任务、标签、会话），再写入一份全新演示数据：
+彻底重来：
 
 ```bash
 ./taskhub -reset -seed
 ```
 
-## 子命令
+## 命令行的几个小工具
 
-| 命令 | 说明 |
-| ---- | ---- |
-| `serve`（默认） | 启动 Web 服务，即 `./taskhub` |
-| `version` | 打印版本号（构建时由 `-ldflags "-X main.Version=..."` 注入） |
-| `stats` | 直接读 SQLite 打印看板/任务总览（无需启动 Web）：`./taskhub stats -db taskhub.db` |
-| `due` | 列出未完成且有截止日期的任务，标注逾期/剩余天数：`./taskhub due -db taskhub.db` |
-| `export` | 把数据库导出为 JSON 备份：`./taskhub export -db taskhub.db -o backup.json` |
-
-导出示例：
+除了开网页，还能直接在终端里看数据，不用起服务：
 
 ```bash
-./taskhub export -db taskhub.db -o taskhub-backup.json
+./taskhub stats -db taskhub.db     # 看板/任务总览
+./taskhub due   -db taskhub.db     # 列有截止日期的未完成任务，标逾期/剩余天数
+./taskhub export -db taskhub.db -o backup.json   # 导出 JSON 备份
+./taskhub version                  # 版本号
 ```
 
-总览统计示例：
+`stats` 长这样：
 
-```bash
-./taskhub stats
-# 输出：
-# TaskHub 总览
-#   看板数量 : 2
-#   用户数量 : 1
-#   任务总数 : 8
-#   ├─ 待办   : 3
-#   ├─ 进行中 : 2
-#   └─ 已完成 : 3
-#   完成率   : 37.5%
+```
+TaskHub 总览
+  看板数量 : 2
+  用户数量 : 1
+  任务总数 : 8
+  ├─ 待办   : 3
+  ├─ 进行中 : 2
+  └─ 已完成 : 3
+  完成率   : 37.5%
 ```
 
-截止提醒示例：
+`due` 长这样：
 
-```bash
-./taskhub due
-# 输出：
-# 待办截止提醒（按到期时间）
-#   [进行中] P3 实现用户登录接口  →  2026-08-07 (还有 1 天)
-#   [进行中] P2 编写前端看板页面  →  2026-08-08 (还有 2 天)
-#   [待办]   P2 补充单元测试用例  →  2026-08-10 (还有 4 天)
-#   [待办]   P1 准备部署文档      →  2026-08-12 (还有 6 天)
+```
+待办截止提醒（按到期时间）
+  [进行中] P3 实现用户登录接口  →  2026-08-07 (还有 1 天)
+  [进行中] P2 编写前端看板页面  →  2026-08-08 (还有 2 天)
+  [待办]   P2 补充单元测试用例  →  2026-08-10 (还有 4 天)
 ```
 
-备份文件包含 users / boards / tasks / tags / task_tags / sessions 全部原始数据，可用于迁移或审计。
-
-构建时写入版本：
+构建时塞版本号：
 
 ```bash
 go build -ldflags "-X main.Version=v1.1.0" -o taskhub .
@@ -110,25 +95,25 @@ go build -ldflags "-X main.Version=v1.1.0" -o taskhub .
 
 ## REST API
 
-所有写操作需要在请求头带上 `Authorization: Bearer <token>`（登录后返回），或携带 `session` Cookie。
+写操作请求头带 `Authorization: Bearer <token>`（登录后给）或 `session` Cookie。
 
 | 方法 | 路径 | 说明 |
 | ---- | ---- | ---- |
 | POST | `/api/register` | 注册 `{username,email,password,display_name?}` |
 | POST | `/api/login` | 登录 `{username,password}` |
 | POST | `/api/logout` | 登出 |
-| GET | `/api/boards` | 列出我的看板 |
+| GET | `/api/boards` | 我的看板 |
 | POST | `/api/boards` | 新建看板 `{name,color?}` |
-| DELETE | `/api/boards/{id}` | 删除看板 |
-| GET | `/api/tasks?board={id}&status=` | 列出任务（status 可选） |
+| DELETE | `/api/boards/{id}` | 删看板 |
+| GET | `/api/tasks?board={id}&status=` | 列任务 |
 | POST | `/api/tasks` | 新建任务 |
 | PUT/PATCH | `/api/tasks/{id}` | 更新任务 |
-| DELETE | `/api/tasks/{id}` | 删除任务 |
-| POST | `/api/tasks/tags` | 给任务加标签 `{task_id,name,color?}` |
-| GET | `/api/tasks/tags/{id}` | 列出任务标签 |
+| DELETE | `/api/tasks/{id}` | 删任务 |
+| POST | `/api/tasks/tags` | 任务加标签 `{task_id,name,color?}` |
+| GET | `/api/tasks/tags/{id}` | 列任务标签 |
 | GET | `/api/dashboard` | 仪表盘统计 |
 
-新建任务的请求体示例：
+建任务请求体示例：
 
 ```json
 {
@@ -141,25 +126,19 @@ go build -ldflags "-X main.Version=v1.1.0" -o taskhub .
 }
 ```
 
-## 运行测试
-
-```bash
-go test ./...
-```
-
 ## 容器化部署
 
-项目根目录提供了 `Dockerfile`，多阶段构建，最终镜像只有运行二进制和静态资源：
+根目录有 `Dockerfile`，多阶段构建，最终镜像只有二进制和静态资源：
 
 ```bash
 docker build -t taskhub .
 docker run -d -p 8080:8080 -v $(pwd)/data:/app taskhub
 ```
 
-数据文件 `taskhub.db` 会落在挂载的 `/app` 目录，重启不丢。
+`taskhub.db` 落在挂载的 `/app`，重启不丢。
 
-## 说明与边界
+## 说清楚边界
 
-- 密码哈希使用随机盐 + SHA-256，适合本地 / 内网场景；若对外网公开部署，建议换成 bcrypt / argon2。
-- 会话令牌有效期 7 天，存储于数据库。
-- 面向学习和自用，未包含速率限制、CSRF 防护等生产级加固。
+- 密码用随机盐 + SHA-256，适合本地 / 内网。要对外网公开，建议换 bcrypt / argon2
+- 会话令牌有效期 7 天，存数据库
+- 面向学习和自用，没做速率限制、CSRF 防护那套生产级加固
