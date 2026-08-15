@@ -75,7 +75,9 @@ func runServe(args []string) {
 	}
 
 	authSvc := service.NewAuthService(st)
-	taskSvc := service.NewTaskService(st)
+	hub := api.NewSSEHub() // 实时推送广播器
+	taskSvc := service.NewTaskService(st, nil)
+	activitySvc := service.NewActivityService(st)
 
 	if *seed {
 		seedIfEmpty(st, authSvc, taskSvc)
@@ -90,8 +92,8 @@ func runServe(args []string) {
 		}
 	}
 
-	svc := &api.Services{Auth: authSvc, Task: taskSvc}
-	server := api.NewServer(svc)
+	svc := &api.Services{Auth: authSvc, Task: taskSvc, Activity: activitySvc}
+	server := api.NewServer(svc, hub)
 	handler := server.Handler(webDir)
 
 	// 后台定期清理过期会话，避免数据库中残留死 session

@@ -15,11 +15,25 @@ type User struct {
 
 // Board 表示一块看板（属于某个用户）。
 type Board struct {
-	ID        int64     `json:"id"`
-	OwnerID   int64     `json:"owner_id"`
-	Name      string    `json:"name"`
-	Color     string    `json:"color"`
-	CreatedAt time.Time `json:"created_at"`
+	ID         int64     `json:"id"`
+	OwnerID    int64     `json:"owner_id"`
+	Name       string    `json:"name"`
+	Color      string    `json:"color"`
+	ShareToken string    `json:"share_token,omitempty"` // 非空时代表存在只读公开分享
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// Activity 是看板上的操作流水（谁、何时、对什么、做了什么）。
+// UserID 为 nil 表示系统/匿名（比如分享链接的访客触发的统计不算）。
+type Activity struct {
+	ID         int64     `json:"id"`
+	BoardID    int64     `json:"board_id"`
+	UserID     *int64    `json:"user_id,omitempty"`
+	Action     string    `json:"action"`      // create / update / delete / status_change ...
+	TargetType string    `json:"target_type"` // board / task / tag
+	TargetID   *int64    `json:"target_id,omitempty"`
+	Detail     string    `json:"detail"` // 人类可读的一行描述
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 // TaskStatus 表示任务状态。

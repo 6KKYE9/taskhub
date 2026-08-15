@@ -45,9 +45,14 @@
             <input name="name" placeholder="新看板名称">
             <button type="submit">＋</button>
           </form>
+          <h3>活动流</h3>
+          <div id="activityList" class="activity-list"></div>
         </aside>
         <section class="content">
-          <div id="boardHeader" class="board-header"></div>
+          <div class="board-header">
+            <span id="boardHeader"></span>
+            <button id="shareBtn" class="share-btn" title="生成只读分享链接">🔗 分享</button>
+          </div>
           <div class="columns">
             <div class="col" data-status="todo">
               <h4>待办</h4>
@@ -78,6 +83,21 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
+
+  <!-- 分享弹窗 -->
+  <div id="shareBox" class="share-modal hidden">
+    <div class="share-card">
+      <h3>只读分享链接</h3>
+      <p class="hint">任何拿到链接的人都能看这个看板，但不能改。</p>
+      <input id="shareUrl" readonly>
+      <div class="share-actions">
+        <button id="copyShare">复制</button>
+        <button id="stopShare" class="del">关闭分享</button>
+        <button id="closeShare" class="cancel">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/app.js"></script>
 </body>
 </html>

@@ -108,6 +108,8 @@ async function selectBoard(b) {
   $("#boardHeader").textContent = b.name;
   await loadTasks();
   loadBoards();
+  connectStream(b.id); // 连上实时推送，别人改了能立刻看到
+  loadActivities(b.id);
 }
 
 $("#addBoardForm").addEventListener("submit", async (e) => {
@@ -246,3 +248,76 @@ async function loadDash() {
     <div class="stat"><span>进行中</span><b>${s.in_progress}</b></div>
     <div class="stat"><span>已完成</span><b>${s.done}</b></div>`;
 }
+
+// ---------- 实时推送（SSE） ----------
+let esConn = null;
+function connectStream(boardID) {
+  if (esConn) esConn.close(); // 切看板时先断旧连接
+  esConn = new EventSource(`/api/stream?board=${boardID}`);
+  esConn.onmessage = (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.type === "tasks_changed") {
+      loadTasks();          // 任务有变动，刷新看板
+      loadDash();
+      if (state.currentBoard) loadActivities(state.currentBoard.id);
+    } else if (msg.type === "activity") {
+      if (state.currentBoard) loadActivities(state.currentBoard.id);
+    }
+  };
+  esConn.onerror = () => { /* 断线 EventSource 会自动重连，这里不弹错 */ };
+}
+
+// ---------- 活动流 ----------
+async function loadActivities(boardID) {
+  const acts = await api(`/api/boards/activities?board=${boardID}&limit=20`).catch(() => []);
+  const box = $("#activityList");
+  if (!box) return;
+  if (!acts.length) {
+    box.innerHTML = `<div class="empty">还没有操作记录</div>`;
+    return;
+  }
+  box.innerHTML = acts
+    .map((a) => {
+      const when = a.created_at ? a.created_at.replace("T", " ").slice(0, 16) : "";
+      return `<div class="act"><span class="act-time">${when}</span><span class="act-detail">${escapeHtml(a.detail)}</span></div>`;
+    })
+    .join("");
+}
+
+// ---------- 分享链接 ----------
+$("#shareBtn").addEventListener("click", async () => {
+  if (!state.currentBoard) return toast("请先选择看板");
+  const data = await api("/api/boards/share", {
+    method: "POST",
+    body: JSON.stringify({ board: state.currentBoard.id, enable: true }),
+  }).catch((err) => {
+    toast(err.message);
+    return null;
+  });
+  if (!data) return;
+  const url = `${location.origin}/share/${data.share_token}`;
+  // 复制到剪贴板，并弹出链接
+  navigator.clipboard?.writeText(url).catch(() => {});
+  $("#shareUrl").value = url;
+  $("#shareBox").classList.remove("hidden");
+  toast("只读分享链接已生成并复制");
+});
+
+$("#copyShare").addEventListener("click", () => {
+  const url = $("#shareUrl").value;
+  navigator.clipboard?.writeText(url).catch(() => {});
+  toast("已复制链接");
+});
+
+$("#closeShare").addEventListener("click", () => $("#shareBox").classList.add("hidden"));
+
+$("#stopShare").addEventListener("click", async () => {
+  if (!state.currentBoard) return;
+  await api("/api/boards/share", {
+    method: "DELETE",
+    body: JSON.stringify({ board: state.currentBoard.id }),
+  }).catch((err) => toast(err.message));
+  $("#shareBox").classList.add("hidden");
+  toast("已关闭分享");
+});

@@ -9,7 +9,7 @@ import (
 	"taskhub/internal/store"
 )
 
-func newTestAuth(t *testing.T) (*AuthService, *TaskService) {
+func newTestAuth(t *testing.T) (*store.Store, *AuthService, *TaskService) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.db")
 	st, err := store.New(path)
@@ -17,11 +17,11 @@ func newTestAuth(t *testing.T) (*AuthService, *TaskService) {
 		t.Fatalf("打开测试库失败: %v", err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return NewAuthService(st), NewTaskService(st)
+	return st, NewAuthService(st), NewTaskService(st, nil)
 }
 
 func TestRegisterAndLogin(t *testing.T) {
-	auth, _ := newTestAuth(t)
+	_, auth, _ := newTestAuth(t)
 
 	uid, err := auth.Register("alice", "alice@example.com", "Alice", "secret123")
 	if err != nil {
@@ -52,14 +52,14 @@ func TestRegisterAndLogin(t *testing.T) {
 }
 
 func TestShortPasswordRejected(t *testing.T) {
-	auth, _ := newTestAuth(t)
+	_, auth, _ := newTestAuth(t)
 	if _, err := auth.Register("bob", "bob@x.com", "Bob", "123"); err == nil {
 		t.Fatal("短密码应被拒绝")
 	}
 }
 
 func TestDeleteBoardOwnershipCheck(t *testing.T) {
-	auth, task := newTestAuth(t)
+	_, auth, task := newTestAuth(t)
 
 	aliceID, _ := auth.Register("alice", "a@x.com", "Alice", "pass123")
 	bobID, _ := auth.Register("bob", "b@x.com", "Bob", "pass456")
@@ -75,7 +75,7 @@ func TestDeleteBoardOwnershipCheck(t *testing.T) {
 }
 
 func TestCreateTaskBoardOwnershipCheck(t *testing.T) {
-	auth, task := newTestAuth(t)
+	_, auth, task := newTestAuth(t)
 
 	aliceID, _ := auth.Register("alice", "a@x.com", "Alice", "pass123")
 	bobID, _ := auth.Register("bob", "b@x.com", "Bob", "pass456")
@@ -90,7 +90,7 @@ func TestCreateTaskBoardOwnershipCheck(t *testing.T) {
 }
 
 func TestDeleteTaskOwnershipCheck(t *testing.T) {
-	auth, task := newTestAuth(t)
+	_, auth, task := newTestAuth(t)
 
 	aliceID, _ := auth.Register("alice", "a@x.com", "Alice", "pass123")
 	bobID, _ := auth.Register("bob", "b@x.com", "Bob", "pass456")
@@ -106,7 +106,7 @@ func TestDeleteTaskOwnershipCheck(t *testing.T) {
 }
 
 func TestUpdateTaskOwnershipCheck(t *testing.T) {
-	auth, task := newTestAuth(t)
+	_, auth, task := newTestAuth(t)
 
 	aliceID, _ := auth.Register("alice", "a@x.com", "Alice", "pass123")
 	bobID, _ := auth.Register("bob", "b@x.com", "Bob", "pass456")
@@ -122,7 +122,7 @@ func TestUpdateTaskOwnershipCheck(t *testing.T) {
 }
 
 func TestAddTagOwnershipCheck(t *testing.T) {
-	auth, task := newTestAuth(t)
+	_, auth, task := newTestAuth(t)
 
 	aliceID, _ := auth.Register("alice", "a@x.com", "Alice", "pass123")
 	bobID, _ := auth.Register("bob", "b@x.com", "Bob", "pass456")
@@ -138,7 +138,7 @@ func TestAddTagOwnershipCheck(t *testing.T) {
 }
 
 func TestSessionExpires(t *testing.T) {
-	auth, _ := newTestAuth(t)
+	_, auth, _ := newTestAuth(t)
 
 	auth.Register("alice", "a@x.com", "Alice", "pass123")
 	token, _, _ := auth.Login("alice", "pass123")
@@ -154,9 +154,36 @@ func TestSessionExpires(t *testing.T) {
 	// 这里验证现有 session 在过期后不能被认证（实际上 GetSession 会清理过期条目）
 }
 
+// TestActivityRecordedOnTaskChange 验证写操作会留下活动记录，且能通过 Recent 取回。
+func TestActivityRecordedOnTaskChange(t *testing.T) {
+	st, auth, _ := newTestAuth(t)
+	act := NewActivityService(st)
+	// 把 Sink 接上：写操作落库，这样才测到真实的活动记录逻辑
+	task := NewTaskService(st, func(a *model.Activity) error {
+		return act.Record(a)
+	})
+
+	uid, _ := auth.Register("alice", "a@x.com", "Alice", "pass123")
+	bid, _ := task.CreateBoard(uid, "我的看板", "#333")
+	tid, _ := task.CreateTask(uid, bid, "写单测", "", "todo", 2, nil)
+
+	acts, err := act.Recent(bid, 20)
+	if err != nil {
+		t.Fatalf("取活动流失败: %v", err)
+	}
+	if len(acts) < 2 {
+		t.Fatalf("应至少有 2 条活动（建看板+建任务），实际 %d 条", len(acts))
+	}
+	// 最近一条应是建任务
+	last := acts[0]
+	if last.TargetType != "task" || last.TargetID == nil || *last.TargetID != tid {
+		t.Fatalf("最近活动应是任务 %d，实际 %+v", tid, last)
+	}
+}
+
 // 测试正常流程下权限校验通过的情况
 func TestOwnerCanOperate(t *testing.T) {
-	auth, task := newTestAuth(t)
+	_, auth, task := newTestAuth(t)
 
 	aliceID, _ := auth.Register("alice", "a@x.com", "Alice", "pass123")
 

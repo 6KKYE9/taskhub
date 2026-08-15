@@ -12,6 +12,9 @@ TaskHub 是个轻量任务看板（Kanban）：一块看板、几张任务卡、
 - 优先级、截止日期、标签一个不少
 - 仪表盘统计看板数和各状态任务数
 - REST API + 网页界面都有
+- **实时协作**：谁改了任务，同看板的其他人页面不用刷新立刻看到（SSE 推送）
+- **活动审计**：每块看板都有一条操作流水——谁、啥时候、新建/改/删了啥，全程留痕
+- **只读分享**：看板能生成一个公开链接，别人凭链接能看不能改，把个人看板变成可分享的协作面板
 
 ## 技术栈
 
@@ -112,6 +115,11 @@ go build -ldflags "-X main.Version=v1.1.0" -o taskhub .
 | POST | `/api/tasks/tags` | 任务加标签 `{task_id,name,color?}` |
 | GET | `/api/tasks/tags/{id}` | 列任务标签 |
 | GET | `/api/dashboard` | 仪表盘统计 |
+| GET | `/api/stream?board={id}` | SSE 实时事件流（任务变更/活动推送） |
+| GET | `/api/boards/activities?board={id}&limit=` | 看板活动流（最近操作） |
+| POST | `/api/boards/share` | 生成只读分享 `{board,enable}` |
+| DELETE | `/api/boards/share` | 关闭分享 `{board}` |
+| GET | `/share/{token}` | 凭 token 只读访问看板（无需登录） |
 
 建任务请求体示例：
 
@@ -136,6 +144,15 @@ docker run -d -p 8080:8080 -v $(pwd)/data:/app taskhub
 ```
 
 `taskhub.db` 落在挂载的 `/app`，重启不丢。
+
+## 实时协作和活动审计是咋实现的
+
+看板的痛点不是"能记任务"，而是"好几个人同时看一块板时，彼此的改动得看得见"。TaskHub 用两个东西解决：
+
+- **实时推送（SSE）**：前端打开看板时挂一条 `/api/stream?board=ID` 的长连接。谁在这块板上增删改了任务，后端通过广播器把事件推给同板的其它在线连接，对端收到后自动刷新看板和活动流。比轮询省流量，比 WebSocket 轻——看板这种单向广播场景 SSE 刚好够。
+- **活动流**：每次写操作（建看板、建/改/删任务、加标签、状态流转）都会落一条记录到 SQLite 的 `activities` 表——谁干的、啥类型、针对哪个对象、一行人话描述。侧边栏实时滚动，也能用 `/api/boards/activities` 拉历史。
+
+分享只读链接时，公开页面只能 `GET /share/{token}` 看板+任务快照，任何写接口都不暴露，token 随时能在看板里一键关闭。
 
 ## 说清楚边界
 

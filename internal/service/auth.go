@@ -135,5 +135,3 @@ func (a *AuthService) Authenticate(token string) (int64, error) {
 	}
 	return u.ID, nil
 }
-
-

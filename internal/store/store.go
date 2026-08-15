@@ -42,7 +42,7 @@ func (s *Store) Close() error {
 // Reset 把业务数据全清了（表还在），想从头来一遍时用。
 // 提醒：用户/看板/任务/标签/会话都会没，没得撤。
 func (s *Store) Reset() error {
-	tables := []string{"task_tags", "sessions", "tasks", "tags", "boards", "users"}
+	tables := []string{"activities", "task_tags", "sessions", "tasks", "tags", "boards", "users"}
 	for _, tbl := range tables {
 		if _, err := s.db.Exec(`DELETE FROM ` + tbl); err != nil {
 			return fmt.Errorf("清空表 %s 失败: %w", tbl, err)
@@ -99,9 +99,35 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at DATETIME NOT NULL
 );
+CREATE TABLE IF NOT EXISTS activities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id INTEGER,
+    detail TEXT,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 `
 	_, err := s.db.Exec(schema)
-	return err
+	if err != nil {
+		return err
+	}
+	// 老库可能没有 share_token 列，这里补上（SQLite 支持直接加列，不会动已有数据）。
+	return s.addColumns()
+}
+
+// addColumns 给可能缺列的旧表补列，保证升级已有数据库时不崩。
+func (s *Store) addColumns() error {
+	// 看板分享：生成一个公开只读 token，外人凭链接能看不能改。
+	if _, err := s.db.Exec(`ALTER TABLE boards ADD COLUMN share_token TEXT NOT NULL DEFAULT ''`); err != nil {
+		// 列已存在时 SQLite 报 duplicate column，忽略即可。
+		if !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	return nil
 }
 
 // ---------- 用户 ----------
@@ -141,10 +167,10 @@ func (s *Store) queryUser(query string, args ...interface{}) (*model.User, error
 
 // ---------- 看板 ----------
 
-// CreateBoard 创建看板。
+// CreateBoard 创建看板。顺手生成一个分享 token（默认不启用，置空串即可通过 UpdateBoardShare 开启）。
 func (s *Store) CreateBoard(b *model.Board) (int64, error) {
-	res, err := s.db.Exec(`INSERT INTO boards (owner_id, name, color, created_at) VALUES (?,?,?,?)`,
-		b.OwnerID, b.Name, b.Color, time.Now())
+	res, err := s.db.Exec(`INSERT INTO boards (owner_id, name, color, share_token, created_at) VALUES (?,?,?,?,?)`,
+		b.OwnerID, b.Name, b.Color, b.ShareToken, time.Now())
 	if err != nil {
 		return 0, err
 	}
@@ -153,7 +179,7 @@ func (s *Store) CreateBoard(b *model.Board) (int64, error) {
 
 // ListBoardsByOwner 列出某用户拥有的看板。
 func (s *Store) ListBoardsByOwner(ownerID int64) ([]model.Board, error) {
-	rows, err := s.db.Query(`SELECT id, owner_id, name, color, created_at FROM boards WHERE owner_id = ? ORDER BY id`, ownerID)
+	rows, err := s.db.Query(`SELECT id, owner_id, name, color, share_token, created_at FROM boards WHERE owner_id = ? ORDER BY id`, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +187,7 @@ func (s *Store) ListBoardsByOwner(ownerID int64) ([]model.Board, error) {
 	var out []model.Board
 	for rows.Next() {
 		var b model.Board
-		if err := rows.Scan(&b.ID, &b.OwnerID, &b.Name, &b.Color, &b.CreatedAt); err != nil {
+		if err := rows.Scan(&b.ID, &b.OwnerID, &b.Name, &b.Color, &b.ShareToken, &b.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
@@ -172,8 +198,8 @@ func (s *Store) ListBoardsByOwner(ownerID int64) ([]model.Board, error) {
 // GetBoard 按 ID 查询看板。
 func (s *Store) GetBoard(id int64) (*model.Board, error) {
 	b := &model.Board{}
-	err := s.db.QueryRow(`SELECT id, owner_id, name, color, created_at FROM boards WHERE id = ?`, id).
-		Scan(&b.ID, &b.OwnerID, &b.Name, &b.Color, &b.CreatedAt)
+	err := s.db.QueryRow(`SELECT id, owner_id, name, color, share_token, created_at FROM boards WHERE id = ?`, id).
+		Scan(&b.ID, &b.OwnerID, &b.Name, &b.Color, &b.ShareToken, &b.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -183,10 +209,76 @@ func (s *Store) GetBoard(id int64) (*model.Board, error) {
 	return b, nil
 }
 
-// DeleteBoard 删除看板（级联删除其任务）。
+// GetBoardByShareToken 凭分享 token 取看板（只读分享用，找不到返回 nil）。
+func (s *Store) GetBoardByShareToken(token string) (*model.Board, error) {
+	b := &model.Board{}
+	err := s.db.QueryRow(`SELECT id, owner_id, name, color, share_token, created_at FROM boards WHERE share_token = ?`, token).
+		Scan(&b.ID, &b.OwnerID, &b.Name, &b.Color, &b.ShareToken, &b.CreatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// SetBoardShare 启用/停用某个看板的分享。token 为空串表示关闭分享。
+func (s *Store) SetBoardShare(boardID int64, token string) error {
+	_, err := s.db.Exec(`UPDATE boards SET share_token = ? WHERE id = ?`, token, boardID)
+	return err
+}
+
+// DeleteBoard 删除看板（级联删除其任务、活动）。
 func (s *Store) DeleteBoard(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM boards WHERE id = ?`, id)
 	return err
+}
+
+// ---------- 活动日志 ----------
+
+// AddActivity 写入一条活动记录。userID 可为 0（表示匿名/系统）。
+func (s *Store) AddActivity(a *model.Activity) error {
+	_, err := s.db.Exec(
+		`INSERT INTO activities (board_id, user_id, action, target_type, target_id, detail, created_at) VALUES (?,?,?,?,?,?,?)`,
+		a.BoardID, nullInt64(ptrToInt64(a.UserID)), a.Action, a.TargetType, a.TargetID, a.Detail, time.Now())
+	return err
+}
+
+// ListActivitiesByBoard 取某看板最近的活动（按时间倒序，limit 限制条数）。
+func (s *Store) ListActivitiesByBoard(boardID int64, limit int) ([]model.Activity, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.db.Query(
+		`SELECT id, board_id, user_id, action, target_type, target_id, detail, created_at
+		 FROM activities WHERE board_id = ? ORDER BY id DESC LIMIT ?`, boardID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Activity
+	for rows.Next() {
+		var a model.Activity
+		var uid sql.NullInt64
+		if err := rows.Scan(&a.ID, &a.BoardID, &uid, &a.Action, &a.TargetType, &a.TargetID, &a.Detail, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		if uid.Valid {
+			v := uid.Int64
+			a.UserID = &v
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ptrToInt64 把 *int64 转成 int64（nil 变 0），配合 nullInt64 写库。
+func ptrToInt64(p *int64) int64 {
+	if p == nil {
+		return 0
+	}
+	return *p
 }
 
 // ---------- 任务 ----------
@@ -475,7 +567,7 @@ type ExportRow struct {
 // ExportAll 把核心表（users/boards/tasks/tags/task_tags/sessions）导出为结构化的 JSON。
 // 用于备份与迁移，保留原始列值。
 func (s *Store) ExportAll() (map[string]interface{}, error) {
-	tables := []string{"users", "boards", "tasks", "tags", "task_tags", "sessions"}
+	tables := []string{"users", "boards", "tasks", "tags", "task_tags", "sessions", "activities"}
 	out := map[string]interface{}{}
 	for _, tbl := range tables {
 		rows, err := s.db.Query(`SELECT * FROM ` + tbl)
@@ -526,12 +618,13 @@ func (s *Store) ExportAll() (map[string]interface{}, error) {
 // validColumns 是每个表允许的列名白名单，ImportAll 用。
 // 备份 JSON 里的列名必须在这个集合里才允许拼进 SQL，防止注入。
 var validColumns = map[string]map[string]bool{
-	"users":     {"id": true, "username": true, "email": true, "password_hash": true, "display_name": true, "created_at": true},
-	"boards":    {"id": true, "owner_id": true, "name": true, "color": true, "created_at": true},
-	"tasks":     {"id": true, "board_id": true, "title": true, "description": true, "status": true, "priority": true, "assignee_id": true, "due_date": true, "created_at": true, "updated_at": true},
-	"tags":      {"id": true, "name": true, "color": true},
-	"task_tags": {"task_id": true, "tag_id": true},
-	"sessions":  {"token": true, "user_id": true, "expires_at": true},
+	"users":      {"id": true, "username": true, "email": true, "password_hash": true, "display_name": true, "created_at": true},
+	"boards":     {"id": true, "owner_id": true, "name": true, "color": true, "share_token": true, "created_at": true},
+	"tasks":      {"id": true, "board_id": true, "title": true, "description": true, "status": true, "priority": true, "assignee_id": true, "due_date": true, "created_at": true, "updated_at": true},
+	"tags":       {"id": true, "name": true, "color": true},
+	"task_tags":  {"task_id": true, "tag_id": true},
+	"sessions":   {"token": true, "user_id": true, "expires_at": true},
+	"activities": {"id": true, "board_id": true, "user_id": true, "action": true, "target_type": true, "target_id": true, "detail": true, "created_at": true},
 }
 
 // ImportAll 把 ExportAll 导出的数据写回数据库。
@@ -539,8 +632,8 @@ var validColumns = map[string]map[string]bool{
 // 注意 id 是自增列，但 SQLite 允许显式插入，这里连同原 id 一起写回去，外键关系才对得上。
 func (s *Store) ImportAll(data map[string]interface{}) error {
 	// 清空要按依赖反序（子表先清），插入要按依赖正序（父表先插），否则外键会报错
-	deleteOrder := []string{"task_tags", "sessions", "tasks", "tags", "boards", "users"}
-	insertOrder := []string{"users", "boards", "tasks", "tags", "task_tags", "sessions"}
+	deleteOrder := []string{"activities", "task_tags", "sessions", "tasks", "tags", "boards", "users"}
+	insertOrder := []string{"users", "boards", "tasks", "tags", "task_tags", "sessions", "activities"}
 	// 整个恢复过程放进一个事务：先清空再插入，任意一步失败就整体回滚，
 	// 这样哪怕备份里有问题，也不会把现有数据清了却恢复不完整（之前会丢数据）。
 	tx, err := s.db.Begin()

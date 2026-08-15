@@ -15,18 +15,32 @@ import (
 
 // Services 聚合各业务服务。
 type Services struct {
-	Auth *service.AuthService
-	Task *service.TaskService
+	Auth     *service.AuthService
+	Task     *service.TaskService
+	Activity *service.ActivityService
 }
 
 // Server 持有 HTTP 处理所需依赖。
 type Server struct {
 	svc *Services
+	hub *SSEHub // 实时事件广播器，可为 nil
 }
 
-// NewServer 构造 API 服务器。
-func NewServer(svc *Services) *Server {
-	return &Server{svc: svc}
+// NewServer 构造 API 服务器。hub 为 nil 时不启用实时推送。
+func NewServer(svc *Services, hub *SSEHub) *Server {
+	s := &Server{svc: svc, hub: hub}
+	// 把"写活动"挂到任务服务：落库 + 广播给同看板的在线用户 + 通知前端刷新看板。
+	if hub != nil && svc.Activity != nil {
+		svc.Task.Sink = func(a *model.Activity) error {
+			if err := svc.Activity.Record(a); err != nil {
+				return err
+			}
+			hub.Broadcast(a.BoardID, Event{Type: "activity", Data: a})
+			hub.Broadcast(a.BoardID, Event{Type: "tasks_changed", Data: map[string]int64{"board": a.BoardID, "activity_id": a.ID}})
+			return nil
+		}
+	}
+	return s
 }
 
 // writeJSON 写 JSON 响应。
@@ -115,6 +129,17 @@ func (s *Server) Handler(staticDir string) http.Handler {
 
 	// 仪表盘
 	mux.HandleFunc("/api/dashboard", s.authMiddleware(s.handleDashboard))
+
+	// 实时事件流（SSE）
+	mux.HandleFunc("/api/stream", s.authMiddleware(s.serveStream))
+
+	// 活动流（拉取最近操作）
+	mux.HandleFunc("/api/boards/activities", s.authMiddleware(s.handleActivities))
+	mux.HandleFunc("/api/boards/share", s.authMiddleware(s.handleShare))
+	mux.HandleFunc("/api/boards/share/", s.authMiddleware(s.handleShareByToken))
+
+	// 只读分享（凭 token，无需登录）
+	mux.HandleFunc("/share/", s.handleShareView)
 
 	// 静态文件（前端页面）
 	mux.Handle("/", http.FileServer(http.Dir(staticDir)))

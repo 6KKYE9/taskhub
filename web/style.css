@@ -162,3 +162,36 @@ body {
 .msg { margin-top: 10px; font-size: 13px; min-height: 18px; }
 .msg.err { color: var(--danger); }
 .msg.ok { color: var(--accent-2); }
+
+/* 看板头部 + 分享按钮 */
+.board-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.share-btn {
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+  padding: 7px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; white-space: nowrap;
+}
+.share-btn:hover { border-color: var(--accent); }
+
+/* 活动流 */
+.activity-list { max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.activity-list .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
+.act { display: flex; gap: 8px; font-size: 13px; padding: 6px 8px; background: var(--panel); border-radius: 6px; }
+.act-time { color: var(--muted); flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.act-detail { color: var(--text); }
+
+/* 分享弹窗 */
+.share-modal {
+  position: fixed; inset: 0; background: rgba(0,0,0,.5);
+  display: flex; align-items: center; justify-content: center; z-index: 50;
+}
+.share-card { width: 440px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
+.share-card h3 { margin-top: 0; }
+.share-card .hint { color: var(--muted); font-size: 13px; margin: 6px 0 14px; }
+.share-card input {
+  width: 100%; padding: 10px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text); font-size: 13px;
+}
+.share-actions { display: flex; gap: 10px; margin-top: 16px; }
+.share-actions button { flex: 1; padding: 10px; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; }
+.share-actions #copyShare { background: var(--accent); color: #fff; }
+.share-actions #stopShare { background: var(--danger); color: #fff; }
+.share-actions #closeShare { background: var(--panel-2); color: var(--text); }
