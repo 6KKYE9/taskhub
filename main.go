@@ -107,7 +107,8 @@ func runServe(args []string) {
 
 	fmt.Printf("TaskHub %s 已启动 → http://localhost%s\n", Version, *addr)
 	fmt.Println("默认演示账号: demo / demo123")
-	log.Fatal(http.ListenAndServe(*addr, handler))
+	srv := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	log.Fatal(srv.ListenAndServe())
 }
 
 func runExport(args []string) {
